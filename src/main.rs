@@ -1,28 +1,11 @@
-mod cli;
+mod assemble_config;
 mod assemble;
 
-use clap::{Parser, Subcommand};
+use assemble_config::load_config;
+use std::path::Path;
 
-#[derive(Parser)]
-#[command(name = "Immutable Linux System Manager")]
-#[command(version)]
-struct Cli {
-    #[command(subcommand)]
-    command: Commands,
-}
 
-#[derive(Subcommand)]
-enum Commands {
-    ///Assemble a new immutable Linux system image
-    Assemble
-}
+fn main() -> anyhow::Result<()> {
+    Ok(())
 
-fn main() {
-    let cli = Cli::parse();
-
-    match &cli.command {
-        Commands::Assemble => {
-            println!("Not yet implemented: Assemble command");
-        }
-    }
 }
