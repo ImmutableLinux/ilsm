@@ -12,7 +12,6 @@ pub struct AssembleConfig {
 }
 
 pub fn load_config(config_path: &Path) -> io::Result<AssembleConfig> {
-    
     let distro_base_config = config_path.join("distro_base.ilsmconf");
     let distro_base_file = File::open(&distro_base_config)?;
     let distro_base_reader = BufReader::new(distro_base_file);
@@ -69,7 +68,7 @@ pub fn load_config(config_path: &Path) -> io::Result<AssembleConfig> {
 mod tests {
     use std::fs;
 
-use super::*;
+    use super::*;
 
     #[test]
     fn test_assemble_config_int() {
