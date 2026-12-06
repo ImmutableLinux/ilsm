@@ -41,13 +41,17 @@ fn prepare_folder() -> Result<AssembleFolder> {
     //Check if the pre-scripts folder exists
     if Path::new("pre-scripts").exists() {
         assemblefolder.pre_scripts_exists = true;
-        dircpy::copy_dir("pre-scripts", &shared_folder_path)?;
+        let pre_scripts_path = shared_folder_path.join("pre-scripts");
+        fs::create_dir_all(&pre_scripts_path)?;
+        dircpy::copy_dir("pre-scripts", &pre_scripts_path)?;
     }
 
     //Check if the post-scripts folder exists
     if Path::new("post-scripts").exists() {
         assemblefolder.post_scripts_exists = true;
-        dircpy::copy_dir("post-scripts", &shared_folder_path)?;
+        let post_scripts_path = shared_folder_path.join("post-scripts");
+        fs::create_dir_all(&post_scripts_path)?;
+        dircpy::copy_dir("post-scripts", &post_scripts_path)?;
     }
 
     //Write scripts to shared
@@ -64,8 +68,7 @@ fn prepare_folder() -> Result<AssembleFolder> {
 
 async fn download_container_template(base: String) -> Result<String> {
     let url = TEMPLATE_URL.replace("base", &base);
-    let req = reqwest::get(url).await?;
-    let output = req.text().await?;
+    let output = reqwest::get(url).await?.error_for_status()?.text().await?;
     Ok(output)
 }
 
@@ -76,12 +79,12 @@ fn modify_container_template(
 ) -> Result<()> {
     //1. Replace packages with actual packages
     let packages_line = packages.join(" ");
-    let containerfile = containerfile.replace("[PACKAGES]", &packages_line);
+    let mut containerfile = containerfile.replace("[PACKAGES]", &packages_line);
 
     //1. Replace #ROOTFS-HERE with actual rootfs
     if config_foler.rootfs_exists {
         let docker_cmd = "COPY ./rootfs/ /";
-        let containerfile = containerfile.replace("#ROOTFS-HERE", docker_cmd);
+        containerfile = containerfile.replace("#ROOTFS-HERE", docker_cmd);
     }
 
     //2. Replace #PRE-SCRIPTS-HERE, and #POST-SCRIPTS-HERE, with actual pre-scripts and post-scripts if exists
@@ -89,14 +92,14 @@ fn modify_container_template(
         let docker_cmd = r#"RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
         for f in /ctx/shared/pre-scripts/*.sh; do [ -e "$f" ] && sh "$f"; done"#;
 
-        let containerfile = containerfile.replace("#PRE-SCRIPTS-HERE", docker_cmd);
+        containerfile = containerfile.replace("#PRE-SCRIPTS-HERE", docker_cmd);
     }
 
     if config_foler.post_scripts_exists {
         let docker_cmd = r#"RUN --mount=type=bind,from=ctx,source=/,target=/ctx \
         for f in /ctx/shared/post-scripts/*.sh; do [ -e "$f" ] && sh "$f"; done"#;
 
-        let containerfile = containerfile.replace("#POST-SCRIPTS-HERE", docker_cmd);
+        containerfile = containerfile.replace("#POST-SCRIPTS-HERE", docker_cmd);
     }
 
     let mut final_file = File::create(&config_foler.folder.join("Containerfile"))?;
@@ -104,39 +107,36 @@ fn modify_container_template(
     Ok(())
 }
 
-fn build_image(folder: &PathBuf) -> anyhow::Result<()> {
-    std::process::Command::new("podman")
+fn build_image(folder: &PathBuf, image_name: String) -> anyhow::Result<()> {
+    let cmd = std::process::Command::new("podman")
         .arg("build")
         .arg("-t")
-        .arg("localhost/bootc-image:latest")
+        .arg(format!("localhost/{}", image_name))
         .arg("-f")
         .arg("Containerfile")
         .arg(".")
         .current_dir(folder)
         .status()?;
+
+    anyhow::ensure!(cmd.success(), "Build failed with status: {cmd}");
     Ok(())
 }
 
-pub fn assemble(config_path: &Path) -> Result<()> {
+pub fn assemble(config_path: &Path, image_name: String) -> Result<()> {
     //First we load the config
-    let config = load_config(config_path).unwrap();
+    let config = load_config(config_path)?;
     //Then we prepare temporary folder
     let folder = prepare_folder()?;
 
-    let tokio = tokio::runtime::Runtime::new().unwrap();
+    let tokio = tokio::runtime::Runtime::new()?;
     //Download Container temolate
-    let mut container_text = String::from("");
-    tokio.block_on(async {
-        container_text = download_container_template(config.distro_base)
-            .await
-            .unwrap();
-    });
+    let container_text = tokio.block_on(download_container_template(config.distro_base))?;
     //Modify container template
-    let _ = modify_container_template(&folder, config.packages, container_text);
+    modify_container_template(&folder, config.packages, container_text)?;
 
-    let _ = build_image(&folder.folder);
+    build_image(&folder.folder, image_name)?;
 
-    let _ = fs::remove_dir_all(&folder.folder);
+    fs::remove_dir_all(&folder.folder)?;
 
     Ok(())
 }
